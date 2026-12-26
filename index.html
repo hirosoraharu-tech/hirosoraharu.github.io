@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>日本株 セクター別ヒートマップ</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card-bg: #1e293b; --text: #f8fafc;
+      --text-muted: #94a3b8; --accent: #38bdf8; --border: #334155;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+      background: var(--bg); color: var(--text); padding: 14px;
+      -webkit-tap-highlight-color: transparent;
+    }
+    header { max-width: 1280px; margin: 0 auto 12px; display: flex; flex-direction: column; gap: 10px; }
+    h1 { font-size: 1.15rem; }
+    .subtitle { font-size: 0.78rem; color: var(--text-muted); }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    input[type="text"] {
+      flex: 1 1 200px; background: var(--card-bg); border: 1px solid var(--border);
+      color: var(--text); padding: 8px 12px; border-radius: 8px; font-size: 0.9rem; outline: none;
+    }
+    input[type="text"]:focus { border-color: var(--accent); }
+    .btn {
+      background: var(--card-bg); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 12px; border-radius: 8px; font-size: 0.82rem; cursor: pointer; white-space: nowrap;
+    }
+    .btn.primary { background: var(--accent); color: #0f172a; border-color: var(--accent); font-weight: 700; }
+    .filter-bar { max-width: 1280px; margin: 0 auto 12px; display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+    .filter-btn {
+      background: var(--card-bg); border: 1px solid var(--border); color: var(--text-muted);
+      padding: 6px 12px; border-radius: 20px; font-size: 0.78rem; cursor: pointer; white-space: nowrap;
+    }
+    .filter-btn.active { background: var(--accent); color: #0f172a; border-color: var(--accent); font-weight: 700; }
+    .heatmap-container { max-width: 1280px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+    .sector-box { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .sector-header { display: flex; justify-content: space-between; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border); font-size: 0.9rem; font-weight: 700; }
+    .tiles-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 6px; }
+    .tile {
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 8px; border-radius: 6px; text-decoration: none; color: #fff; min-height: 74px;
+      transition: transform 0.12s ease, filter 0.12s ease;
+    }
+    .tile:active, .tile:hover { transform: translateY(-1px); filter: brightness(1.12); }
+    .tile-top { display: flex; justify-content: space-between; gap: 4px; font-size: 0.7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .tile-name { font-size: 0.8rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tile-tag { font-size: 0.64rem; opacity: 0.88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.7); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; width: 100%; max-width: 520px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    textarea { width: 100%; min-height: 170px; background: #0b1220; color: #e2e8f0; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-family: monospace; font-size: 0.8rem; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>日本株 セクター別ヒートマップ</h1>
+      <p class="subtitle" id="statusText">chg.json を読込中...</p>
+    </div>
+    <div class="controls">
+      <input type="text" id="searchInput" placeholder="銘柄名・コードで検索...">
+      <button class="btn primary" id="openImportBtn">JSON反映</button>
+      <button class="btn" id="reloadJsonBtn">再読込</button>
+      <button class="btn" id="resetBtn">リセット</button>
+    </div>
+  </header>
+  <div class="filter-bar" id="filterBar"></div>
+  <div class="heatmap-container" id="heatmap"></div>
+
+  <div class="modal-backdrop" id="importModal">
+    <div class="modal">
+      <strong>前日比% JSONを手動反映（ローカル上書き）</strong>
+      <textarea id="jsonInput"></textarea>
+      <div class="modal-actions">
+        <button class="btn" id="closeModalBtn">閉じる</button>
+        <button class="btn primary" id="applyJsonBtn">反映</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "jp_heatmap_chg_gh_v1";
+    const sectors = [
+      { id: "semi", name: "半導体・電気機器", stocks: [
+        { code: "8035", name: "東京エレクトロン", tag: "製造装置" },
+        { code: "6857", name: "アドバンテスト", tag: "テスター" },
+        { code: "6146", name: "ディスコ", tag: "切断装置" },
+        { code: "6920", name: "レーザーテック", tag: "検査装置" },
+        { code: "6501", name: "日立製作所", tag: "総合電機/IT" },
+        { code: "285A", name: "キオクシア", tag: "NAND/メモリ" }
+      ]},
+      { id: "space", name: "宇宙・航空宇宙", stocks: [
+        { code: "186A", name: "アストロスケール", tag: "デブリ除去" },
+        { code: "9348", name: "ispace", tag: "月面探査" },
+        { code: "5595", name: "QPS研究所", tag: "SAR衛星" },
+        { code: "290A", name: "Synspective", tag: "SAR衛星" },
+        { code: "7011", name: "三菱重工業", tag: "ロケット/防衛" },
+        { code: "7013", name: "IHI", tag: "宇宙機器" }
+      ]},
+      { id: "it", name: "情報・通信・IT", stocks: [
+        { code: "9984", name: "ソフトバンクG", tag: "投資/AI" }
+      ]},
+      { id: "game", name: "ゲーム・エンタメ・IP", stocks: [
+        { code: "6758", name: "ソニーG", tag: "PS/センサー/IP" },
+        { code: "7974", name: "任天堂", tag: "ハード/IP" },
+        { code: "9697", name: "カプコン", tag: "ゲーム" }
+      ]},
+      { id: "ret", name: "小売・レジャー", stocks: [
+        { code: "9983", name: "ファーストリテイリング", tag: "ユニクロ/アパレル" },
+        { code: "4661", name: "オリエンタルランド", tag: "テーマパーク" }
+      ]},
+      { id: "auto", name: "自動車", stocks: [
+        { code: "7203", name: "トヨタ自動車", tag: "完成車" },
+        { code: "7261", name: "マツダ", tag: "完成車" },
+        { code: "7267", name: "ホンダ", tag: "完成車/二輪" }
+      ]},
+      { id: "fin", name: "銀行", stocks: [{ code: "8306", name: "三菱UFJ", tag: "メガバンク" }]},
+      { id: "trad", name: "商社", stocks: [{ code: "8058", name: "三菱商事", tag: "総合商社" }]},
+      { id: "phrm", name: "医薬品・バイオ", stocks: [
+        { code: "4502", name: "武田薬品", tag: "国内最大手" },
+        { code: "4519", name: "中外製薬", tag: "バイオ/抗体" },
+        { code: "4503", name: "アステラス製薬", tag: "がん/泌尿器" },
+        { code: "2160", name: "GNIグループ", tag: "バイオ/創薬" },
+        { code: "4592", name: "サンバイオ", tag: "再生医療" },
+        { code: "4588", name: "オンコリス", tag: "創薬/バイオ" }
+      ]}
+    ];
+
+    let chgMap = {};
+    let activeSector = "all";
+
+    function chgToColor(chg) {
+      if (typeof chg !== "number" || Number.isNaN(chg)) return "#334155";
+      const c = Math.max(-5, Math.min(5, chg));
+      if (c > 0) { const t = c / 5; return `rgb(${Math.round(30 - 10*t)}, ${Math.round(80 + 120*t)}, ${Math.round(65 + 25*t)})`; }
+      if (c < 0) { const t = Math.abs(c) / 5; return `rgb(${Math.round(90 + 135*t)}, ${Math.round(45 - 15*t)}, ${Math.round(55 - 10*t)})`; }
+      return "#475569";
+    }
+    function fmt(chg) {
+      if (typeof chg !== "number" || Number.isNaN(chg)) return "--";
+      return `${chg > 0 ? "+" : ""}${chg.toFixed(2)}%`;
+    }
+
+    async function loadData(showFallbackMsg = false) {
+      try {
+        const res = await fetch(`./chg.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error("fetch failed");
+        const payload = await res.json();
+        const rates = payload.rates && typeof payload.rates === "object" ? payload.rates : payload;
+        chgMap = { ...rates };
+        const updated = payload.updated_at ? `更新: ${payload.updated_at}` : "chg.json 反映済み";
+        document.getElementById("statusText").textContent = `${updated} / タップで TradingView`;
+      } catch {
+        try {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          if (saved) chgMap = JSON.parse(saved);
+        } catch {}
+        document.getElementById("statusText").textContent = showFallbackMsg
+          ? "chg.json 未取得（保存値または未設定表示）"
+          : "chg.json 待機中（Actions実行で自動生成されます）";
+      }
+      render();
+    }
+
+    function renderFilters() {
+      const bar = document.getElementById("filterBar");
+      bar.innerHTML = "";
+      [["all", "すべて"], ...sectors.map(s => [s.id, s.name])].forEach(([id, name]) => {
+        const b = document.createElement("button");
+        b.className = "filter-btn" + (activeSector === id ? " active" : "");
+        b.textContent = name;
+        b.onclick = () => { activeSector = id; renderFilters(); render(); };
+        bar.appendChild(b);
+      });
+    }
+
+    function render() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const wrap = document.getElementById("heatmap");
+      wrap.innerHTML = "";
+      sectors.forEach(sec => {
+        if (activeSector !== "all" && sec.id !== activeSector) return;
+        const stocks = sec.stocks.filter(st =>
+          st.name.toLowerCase().includes(q) || st.code.toLowerCase().includes(q) || st.tag.toLowerCase().includes(q)
+        );
+        if (!stocks.length) return;
+        const box = document.createElement("div");
+        box.className = "sector-box";
+        box.innerHTML = `
+          <div class="sector-header"><span>${sec.name}</span><span>${stocks.length} 銘柄</span></div>
+          <div class="tiles-grid">
+            ${stocks.map(st => {
+              const chg = chgMap[st.code];
+              return `<a class="tile" style="background:${chgToColor(chg)}" href="https://jp.tradingview.com/chart/?symbol=TSE:${st.code}" target="_blank" rel="noopener noreferrer">
+                <div class="tile-top"><span>${st.code}</span><span>${fmt(chg)}</span></div>
+                <div class="tile-name">${st.name}</div>
+                <div class="tile-tag">${st.tag}</div>
+              </a>`;
+            }).join("")}
+          </div>`;
+        wrap.appendChild(box);
+      });
+    }
+
+    const modal = document.getElementById("importModal");
+    const jsonInput = document.getElementById("jsonInput");
+    document.getElementById("openImportBtn").onclick = () => { jsonInput.value = JSON.stringify(chgMap, null, 2); modal.classList.add("open"); };
+    document.getElementById("closeModalBtn").onclick = () => modal.classList.remove("open");
+    document.getElementById("applyJsonBtn").onclick = () => {
+      try {
+        const parsed = JSON.parse(jsonInput.value);
+        chgMap = parsed.rates && typeof parsed.rates === "object" ? parsed.rates : parsed;
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(chgMap)); } catch {}
+        modal.classList.remove("open");
+        document.getElementById("statusText").textContent = "手動JSON反映済み / タップで TradingView";
+        render();
+      } catch { alert("JSON形式を確認してください"); }
+    };
+    document.getElementById("reloadJsonBtn").onclick = () => loadData(true);
+    document.getElementById("resetBtn").onclick = () => {
+      try { localStorage.removeItem(STORAGE_KEY); } catch {}
+      loadData(true);
+    };
+    document.getElementById("searchInput").addEventListener("input", render);
+
+    renderFilters();
+    loadData(false);
+  </script>
+</body>
+</html>
