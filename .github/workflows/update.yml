@@ -2,7 +2,7 @@ name: Update Heatmap Chg
 
 on:
   schedule:
-    - cron: "40 6 * * 1-5" # JST 15:40 (UTC 06:40)
+    - cron: '40 6 * * 1-5'
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: '3.11'
       - run: pip install yfinance
       - run: python update_chg.py
       - run: |
